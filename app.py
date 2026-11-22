@@ -81,9 +81,32 @@ def fmt_float(df, digits=4):
 # ---------------------------------------------------------------------------
 st.set_page_config(page_title="Newmark Sliding-Block Tool", layout="wide")
 st.title("Rigid-Block Newmark Sliding Tool")
-st.caption("CE 665 Geotechnical Earthquake Engineering, Group 1, Track A. "
-           "Units: acceleration and ky in g, D in cm, v in cm/s. "
-           "Polarity + uses the record as given, polarity - multiplies it by -1.")
+st.caption("CE 665 Geotechnical Earthquake Engineering, Group 1, Track A")
+
+st.markdown("""
+This tool estimates how far a slope may slide during an earthquake.
+It uses the rigid sliding-block method of Newmark (1965). The soil above the slip
+surface is treated as a rigid block. The block slides only when the ground acceleration
+is larger than the **yield acceleration ky**. The tool adds up these small slips over the
+whole record and reports the **permanent displacement D_N**. D_N is an index of slope
+performance during shaking, not an exact prediction of field movement.
+""")
+
+q1, q2, q3 = st.columns(3)
+q1.markdown("**1. Describe the slope**  \n"
+            "In the sidebar, enter the soil and slope parameters to get FS and ky, "
+            "or type ky directly.")
+q2.markdown("**2. Add earthquake records**  \n"
+            "Upload one or more PEER NGA-West2 .AT2 files (acceleration in g). "
+            "Scaling to a target PGA is optional.")
+q3.markdown("**3. Read the results**  \n"
+            "Use the tabs below. The Method tab explains the equations. "
+            "The Glossary tab explains every term and symbol.")
+
+st.caption("Units: acceleration and ky in g, D in cm, v in cm/s. "
+           "Polarity + uses the record as given, polarity - multiplies it by -1. "
+           "Rigid block, downslope sliding only. See Help and limits.")
+st.divider()
 
 # ---------------- Sidebar: inputs ----------------
 sb = st.sidebar
