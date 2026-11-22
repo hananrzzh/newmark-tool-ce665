@@ -73,7 +73,7 @@ def csv_button(df, label, filename, key):
 
 
 def fmt_float(df, digits=4):
-    return df.style.format(precision=digits, na_rep="-")
+    return df.style.format(precision=digits, na_rep="n/a")
 
 
 # ---------------------------------------------------------------------------
@@ -174,7 +174,7 @@ for rec in records:
             "ky_over_PGA": ky / gm["PGA_g"],
             "D_pos_cm": res["D_pos_cm"], "D_neg_cm": res["D_neg_cm"],
             "D_max_cm": res["D_max_cm"], "D_mean_cm": res["D_mean_cm"],
-            "governing_polarity": res["governing_polarity"],
+            "governing_polarity": "positive (+)" if res["governing_polarity"] == "+" else "negative (-)",
             "v_max_cms": res["v_max_cms"],
             "n_episodes_pos": res["n_episodes_pos"], "n_episodes_neg": res["n_episodes_neg"],
             **nt.benchmarks(ky, gm["PGA_g"], gm["Ia_ms"]),
@@ -183,7 +183,7 @@ for rec in records:
 
 # ---------------- Tabs ----------------
 tabs = st.tabs(["Steps 1 and 2: slope", "Step 3: Newmark results", "Time history",
-                "D vs ky", "Verification", "Help and limits"])
+                "D vs ky", "Verification", "Method", "Glossary", "Help and limits"])
 
 # Tab 1: slope
 with tabs[0]:
@@ -285,26 +285,21 @@ with tabs[3]:
             for ky in kys:
                 rows.append({"record": rec["name"], "ky_g": ky,
                              "D_max_cm": nt.newmark_both_polarities(rec["acc_g"], rec["dt"], ky)["D_max_cm"]})
-        fig, ax = plt.subplots(figsize=(7.5, 4.5))
-        for rec in records:
-            rr = [r for r in rows if r["record"] == rec["name"]]
-            ax.semilogy([r["ky_g"] for r in rr], [max(r["D_max_cm"], 1e-3) for r in rr],
-                        marker="o", lw=1.2, label=rec["name"])
-        if slope is not None:
-            for ky in ky_list:
-                ax.axvline(ky, color="0.4", ls="--", lw=0.9)
-                ax.text(ky, 1.0, f" {slope['name']}\n ky={ky:.3f}", transform=ax.get_xaxis_transform(),
-                        fontsize=7, va="top", ha="left", color="0.25")
-        ax.set_xlabel("Yield acceleration, ky (g)")
-        ax.set_ylabel("Permanent displacement, D_N,max (cm)")
-        ax.set_ylim(bottom=1e-2)
-        ax.grid(True, which="both", ls=":", lw=0.6)
-        ax.legend(fontsize=8)
-        ax.set_title("Rigid-block Newmark displacement vs ky")
-        fig.tight_layout()
-        st.pyplot(fig)
-        plt.close(fig)
-        st.caption("Values below 0.001 cm are drawn at 0.001 cm so they show on the log axis.")
+        marks = [(slope["name"], ky) for ky in ky_list] if slope is not None else []
+        # Same figure function as the command-line tool, so the web figure
+        # matches the figures in the report.
+        png_dir = tempfile.mkdtemp()
+        png = os.path.join(png_dir, "D_vs_ky.png")
+        try:
+            nt._plot_ky_curve(records, rows, kys, png, marks=marks)
+            st.image(png)
+        finally:
+            if os.path.exists(png):
+                os.remove(png)
+            os.rmdir(png_dir)
+        st.caption("Colour = record (both horizontal components of one record share a colour). "
+                   "Line style = component. Values below 0.001 cm are drawn at 0.001 cm "
+                   "so they show on the log axis.")
         csv_button(table(rows), "Download curve data (CSV)", "D_vs_ky.csv", "dl5")
 
 # Tab 5: verification
@@ -331,13 +326,196 @@ with tabs[4]:
             err = (tool - exact) / exact * 100.0 if exact > 0 else float("nan")
             vrows.append({"ky_g": ky, "closed_form_cm": exact, "tool_cm": tool, "error_pct": err})
         dfv = table(vrows)
-        st.dataframe(fmt_float(dfv, 3), hide_index=True, width="stretch")
+        st.dataframe(dfv.style.format({"ky_g": "{:.3f}", "closed_form_cm": "{:.4f}",
+                                       "tool_cm": "{:.4f}", "error_pct": "{:+.2e}"}, na_rep="n/a"),
+                     hide_index=True, width="stretch")
+        st.caption("error_pct = (tool - closed form) / closed form x 100, in percent.")
         csv_button(dfv, "Download verification table (CSV)", "verification_pulse.csv", "dl6")
     except ValueError as e:
         st.error(f"Verification input: {e}")
 
-# Tab 6: help
+# Tab 6: method
 with tabs[5]:
+    st.subheader("What the method does")
+    st.markdown("""
+An earthquake can push a slope that is stable under its own weight past its strength
+for short moments. Each time this happens, the soil mass above the slip surface slides
+a little. Newmark (1965) modelled this mass as a **rigid block on an inclined plane**.
+The block moves only when the ground acceleration is larger than a threshold, the
+**yield acceleration**. Adding up all these small slips gives the **permanent displacement**
+at the end of shaking.
+
+The tool works in three steps. Each step has its own table, so every number can be
+checked by hand.
+""")
+    st.markdown("""
+| Step | Input | Output | Equations |
+|---|---|---|---|
+| 1. Static stability | c', phi', gamma, z, beta, dw | FS | (1) |
+| 2. Yield acceleration | FS, beta | ky, ay | (2), (3) |
+| 3. Sliding block | ky, a(t) from an .AT2 record | D_N+, D_N-, D_N,max, v_max | (4) to (6) |
+| Check | ky, PGA, Ia | Empirical D_N | (7b) to (10) |
+| Verification | Rectangular pulse | Error against the exact answer | (7a) |
+""")
+
+    st.subheader("Step 1: factor of safety of an infinite slope")
+    st.markdown("The slip plane is parallel to the ground surface at vertical depth z. "
+                "Water flows parallel to the slope (seepage parallel to the slope).")
+    st.latex(r"FS = \frac{c' + (\gamma z \cos^2\beta - u)\tan\phi'}{\gamma z \sin\beta \cos\beta} \qquad (1)")
+    st.latex(r"u = \gamma_w (z - d_w)\cos^2\beta, \qquad u = 0 \text{ if } d_w \ge z \text{ or dry}")
+    st.markdown("The top line is the shear strength on the slip plane. The bottom line is the "
+                "shear stress from the weight of the soil. If FS <= 1, the slope fails without an "
+                "earthquake, and the tool stops here.")
+
+    st.subheader("Step 2: yield acceleration")
+    st.latex(r"k_y = (FS - 1)\sin\beta \quad [g] \qquad (2) \qquad\qquad a_y = k_y\, g \qquad (3)")
+    st.markdown("ky is the acceleration, in units of g, at which FS drops to 1 and the block "
+                "starts to slide. A larger FS or a steeper slope gives a larger ky. "
+                "ky can also be typed in directly, for example from a Bishop or Spencer analysis.")
+
+    st.subheader("Step 3: rigid-block integration")
+    st.markdown("The record is used twice: as recorded (polarity +) and multiplied by -1 "
+                "(polarity -), because the downslope direction of a record is not known in advance.")
+    st.latex(r"\ddot u_{rel}(t) = s\,a(t) - a_y \quad \text{while sliding} \qquad (4)")
+    st.latex(r"v_i = v_{i-1} + \tfrac{1}{2}(\ddot u_i + \ddot u_{i-1})\,\Delta t, \qquad "
+             r"d_i = d_{i-1} + \tfrac{1}{2}(v_i + v_{i-1})\,\Delta t \qquad (5)")
+    st.latex(r"D_{N+} = d_{end}(s=+1), \quad D_{N-} = d_{end}(s=-1), \quad "
+             r"D_{N,max} = \max(D_{N+}, D_{N-}) \qquad (6)")
+    st.markdown("""
+1. The block is at rest. It starts to slide when s·a(t) > ay.
+2. While sliding, the relative acceleration (4) is integrated twice with the trapezoidal rule (5).
+3. The relative velocity grows while s·a(t) > ay and falls when s·a(t) < ay.
+4. When the relative velocity reaches 0, the block stops. The stop time is interpolated inside the time step.
+5. The block does not slide upslope. The displacement only grows.
+6. Steps 1 to 5 repeat until the end of the record. The final value is the permanent displacement.
+""")
+
+    st.subheader("Empirical benchmarks")
+    st.markdown("These regression equations give a quick estimate of D_N without a time history. "
+                "They are shown next to the tool result as an independent check. "
+                "D_N in cm, ac = ky and amax = PGA in g, Ia in m/s. All are set to 0 when ky >= PGA.")
+    st.latex(r"I_a = \frac{\pi}{2g}\int a(t)^2\,dt \quad [m/s] \qquad (7b)")
+    st.latex(r"\log D_N = 0.90 + \log\left[\left(1-\frac{a_c}{a_{max}}\right)^{2.53}"
+             r"\left(\frac{a_c}{a_{max}}\right)^{-1.09}\right] \qquad (8)")
+    st.latex(r"\log D_N = 0.215 + \log\left[\left(1-\frac{a_c}{a_{max}}\right)^{2.341}"
+             r"\left(\frac{a_c}{a_{max}}\right)^{-1.438}\right] \pm 0.510 \qquad (9)")
+    st.latex(r"\log D_N = 2.401\log I_a - 3.481\log a_c - 3.230 \pm 0.656 \qquad (10)")
+    st.markdown("Eq. (8): Ambraseys and Menu (1988). Eq. (9) and (10): Jibson (2007), his Eqs. (6) and (9). "
+                "The value after ± is one standard deviation of log D_N.")
+
+    st.subheader("Verification")
+    st.markdown("For one rectangular pulse of amplitude A (in g) and duration t0, Newmark (1965) "
+                "gives an exact answer. The Verification tab compares the tool with it.")
+    st.latex(r"D = \frac{V^2}{2gN}\left(1 - \frac{N}{A}\right), \qquad V = A\,g\,t_0, \quad N = k_y \qquad (7a)")
+
+    st.subheader("How to read the results")
+    st.markdown("""
+- **ky/PGA >= 1**: the block never slides, so D_N = 0.
+- **ky/PGA close to 1**: only the highest peaks pass ky, so D_N is small (millimetres).
+- **ky/PGA small**: many peaks pass ky, so D_N can reach tens of centimetres or more.
+- **D+ and D- differ**: this is normal. Records are not symmetric. Use D_N,max for a conservative value.
+- **Tool and empirical results differ**: also normal. Empirical models give a median trend for
+  many records. One record can sit well above or below that trend.
+- D_N is best used as an **index of slope performance**, not as an exact prediction of field movement.
+""")
+
+    st.subheader("References")
+    st.markdown("""
+- Ambraseys, N.N. and Menu, J.M. (1988). Earthquake-induced ground displacements.
+  *Earthquake Engineering and Structural Dynamics*, 16, 985-1006.
+- Arias, A. (1970). A measure of earthquake intensity. In R.J. Hansen (ed.),
+  *Seismic Design for Nuclear Power Plants*, MIT Press, 438-483.
+- Jibson, R.W. (2007). Regression models for estimating coseismic landslide displacement.
+  *Engineering Geology*, 91, 209-218.
+- Newmark, N.M. (1965). Effects of earthquakes on dams and embankments.
+  *Géotechnique*, 15(2), 139-160.
+- Skempton, A.W. and DeLory, F.A. (1957). Stability of natural slopes in London Clay.
+  *Proc. 4th Int. Conf. Soil Mechanics and Foundation Engineering*, London, 2, 378-381.
+""")
+
+# Tab 7: glossary
+GLOSSARY = [
+    # (term, symbol, unit, meaning)
+    ("Factor of safety", "FS", "-",
+     "Shear strength divided by shear stress on the slip plane. FS <= 1 means the slope fails under its own weight."),
+    ("Effective cohesion", "c'", "kPa", "Part of the soil shear strength that does not depend on normal stress."),
+    ("Effective friction angle", "phi'", "deg", "Part of the soil shear strength that grows with effective normal stress."),
+    ("Unit weight of soil", "gamma", "kN/m3", "Weight of one cubic metre of soil."),
+    ("Unit weight of water", "gamma_w", "kN/m3", "Weight of one cubic metre of water. Default 9.81."),
+    ("Slope angle", "beta", "deg", "Angle of the ground surface (and of the slip plane) from the horizontal."),
+    ("Slip plane depth", "z", "m", "Vertical depth from the ground surface to the slip plane."),
+    ("Water table depth", "dw", "m", "Vertical depth from the ground surface to the water table. Empty = dry slope."),
+    ("Pore water pressure", "u", "kPa", "Water pressure on the slip plane. It reduces the effective normal stress."),
+    ("Normal stress", "sigma", "kPa", "Stress acting perpendicular to the slip plane from the soil weight."),
+    ("Effective normal stress", "sigma'", "kPa", "sigma - u. The part of the normal stress carried by the soil grains."),
+    ("Resisting shear stress", "tau_r", "kPa", "Shear strength on the slip plane. Numerator of Eq. (1)."),
+    ("Driving shear stress", "tau_d", "kPa", "Shear stress from the soil weight along the slip plane. Denominator of Eq. (1)."),
+    ("Infinite slope", "-", "-",
+     "A long slope where the slip plane is parallel to the surface and the ends of the slide are ignored."),
+    ("Seepage parallel to the slope", "-", "-",
+     "Groundwater flows parallel to the ground surface. Used here to compute u."),
+    ("Yield coefficient (critical acceleration)", "ky, ac", "g",
+     "Ground acceleration at which FS becomes 1 and the block starts to slide. Eq. (2)."),
+    ("Yield acceleration", "ay", "m/s2", "ky multiplied by g. Eq. (3)."),
+    ("Rigid block", "-", "-",
+     "The sliding mass is treated as one solid body. It does not deform and it moves with the ground until it slides."),
+    ("Newmark sliding block analysis", "-", "-",
+     "Method of Newmark (1965): integrate the part of the ground acceleration above ay twice to get displacement."),
+    ("Ground acceleration record", "a(t)", "g", "Measured acceleration of the ground during an earthquake, one horizontal component."),
+    ("Peak ground acceleration", "PGA, amax", "g", "Largest absolute value of a(t) in the record."),
+    ("Arias intensity", "Ia", "m/s",
+     "Measure of shaking energy, from the integral of a(t) squared over time. Eq. (7b). Accounts for all peaks and duration."),
+    ("Critical acceleration ratio", "ky/PGA", "-", "ky divided by PGA. If >= 1 the block cannot slide."),
+    ("Polarity", "s", "+1 or -1",
+     "+ uses the record as given, - multiplies it by -1. Both are run because the downslope direction is not known."),
+    ("Governing polarity", "-", "-", "The polarity that gives the larger displacement."),
+    ("Relative acceleration", "u''_rel", "m/s2", "s·a(t) - ay while the block slides. Eq. (4)."),
+    ("Relative velocity", "v_rel", "cm/s", "Speed of the block relative to the ground."),
+    ("Peak sliding velocity", "v_max", "cm/s", "Largest relative velocity during the record."),
+    ("Relative displacement", "d_rel", "cm", "Movement of the block relative to the ground, accumulated over time."),
+    ("Sliding episode", "-", "-", "One period from the start of sliding until the block stops again."),
+    ("Permanent (Newmark) displacement", "D_N", "cm", "Total relative displacement at the end of the record. Eq. (6)."),
+    ("D_N+, D_N-", "-", "cm", "Permanent displacement for polarity + and polarity -."),
+    ("D_N,max", "-", "cm", "Larger of D_N+ and D_N-. The conservative value."),
+    ("D_N,mean", "-", "cm", "Average of D_N+ and D_N-."),
+    ("Trapezoidal rule", "-", "-",
+     "Numerical integration that averages the values at the start and end of each time step. Eq. (5)."),
+    ("Time step", "dt", "s", "Time between two samples of the record. Read from the .AT2 header."),
+    ("AT2 file", "-", "-",
+     "Text file format of the PEER NGA-West2 database. 4 header lines, then acceleration values in g."),
+    ("PEER NGA-West2", "-", "-", "Public database of recorded earthquake ground motions from shallow crustal earthquakes."),
+    ("RSN", "-", "-", "Record Sequence Number. The ID of a record in the NGA-West2 database."),
+    ("Scale factor", "-", "-",
+     "Number that multiplies a record. Here: target PGA divided by record PGA. Optional."),
+    ("Empirical (regression) model", "-", "-",
+     "Equation fitted to many computed Newmark displacements. Gives a median estimate of D_N from ky, PGA or Ia."),
+    ("Standard deviation of log D_N", "sigma_log", "-",
+     "Scatter of the empirical model. ±0.510 in log10 means a factor of about 3 either way."),
+    ("Closed-form solution", "-", "-", "Exact answer from a formula. Used to check the numerical integration."),
+    ("Rectangular pulse", "A, t0", "g, s", "Constant acceleration A for a duration t0, then zero. Has an exact Newmark answer, Eq. (7a)."),
+    ("Decoupled / coupled analysis", "-", "-",
+     "Methods that also include the flexibility of the sliding mass. Not part of this tool (rigid block only)."),
+]
+
+with tabs[6]:
+    st.subheader("Glossary")
+    q = st.text_input("Search a term or symbol", "", placeholder="for example: ky, Arias, polarity", key="gloss_search")
+    gdf = pd.DataFrame(GLOSSARY, columns=["Term", "Symbol", "Unit", "Meaning"])
+    if q.strip():
+        mask = gdf.apply(lambda r: q.strip().lower() in " ".join(r.astype(str)).lower(), axis=1)
+        gdf = gdf[mask]
+    if gdf.empty:
+        st.info("No term found.")
+    else:
+        md = ["| Term | Symbol | Unit | Meaning |", "|---|---|---|---|"]
+        for _, r in gdf.iterrows():
+            cells = [str(v).replace("|", "/") for v in r]
+            md.append("| **" + cells[0] + "** | " + " | ".join(cells[1:]) + " |")
+        st.markdown("\n".join(md))
+    st.caption(f"{len(GLOSSARY)} terms. Equation numbers refer to the Method tab.")
+
+# Tab 8: help
+with tabs[7]:
     st.markdown("""
 **What the tool does**
 

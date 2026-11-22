@@ -40,6 +40,8 @@ The page opens in the browser at `http://localhost:8501`.
 | Time history | s·a(t) with ky, relative velocity, relative displacement |
 | D vs ky | Dmax against ky for every record |
 | Verification | Rectangular pulse, tool against closed form (Eq. 7a) |
+| Method | Description of the method, all equations, how to read the results, references |
+| Glossary | 45 terms and symbols with units, with a search box |
 | Help and limits | Units, sign convention, limits of validity |
 
 Every table has a CSV download button.
