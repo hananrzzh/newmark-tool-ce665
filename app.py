@@ -43,13 +43,12 @@ KY_COLUMNS = {
     "slope": "Slope", "FS_static": "FS", "FS_minus_1": "FS − 1", "sin_beta": "sin β",
     "ky_g": "ky (g)", "ay_ms2": "ay (m/s²)",
 }
-RESULT_COLUMNS = {
-    "slope": "Slope", "record": "Record", "scale_factor": "Scale factor", "PGA_g": "PGA (g)",
-    "Ia_ms": "Ia (m/s)", "ky_g": "ky (g)", "ky_over_PGA": "ky/PGA", "D_pos_cm": "D+ (cm)",
-    "D_neg_cm": "D− (cm)", "D_max_cm": "D max (cm)", "D_mean_cm": "D mean (cm)",
-    "governing_polarity": "Governing polarity", "v_max_cms": "Peak sliding velocity (cm/s)",
-    "n_episodes_pos": "Sliding episodes (+)", "n_episodes_neg": "Sliding episodes (−)",
-    "result": "Result",
+RESULT_COLUMNS = {  # most important columns first
+    "record": "Record", "PGA_g": "PGA (g)", "ky_over_PGA": "ky/PGA", "D_max_cm": "D max (cm)",
+    "D_pos_cm": "D+ (cm)", "D_neg_cm": "D− (cm)", "D_mean_cm": "D mean (cm)",
+    "v_max_cms": "Peak sliding velocity (cm/s)", "governing_polarity": "Governing polarity",
+    "result": "Result", "slope": "Slope", "ky_g": "ky (g)", "scale_factor": "Scale factor",
+    "Ia_ms": "Ia (m/s)", "n_episodes_pos": "Sliding episodes (+)", "n_episodes_neg": "Sliding episodes (−)",
 }
 CURVE_COLUMNS = {"record": "Record", "ky_g": "ky (g)", "D_max_cm": "D max (cm)"}
 
@@ -144,11 +143,24 @@ def parse_ky_list(text):
     return sorted(set(out))
 
 
-def show_table(df, digits=4, formats=None):
+def show_table(df, digits=4, formats=None, column_config=None):
     styler = df.style.format(precision=digits, na_rep="n/a")
     if formats:
         styler = styler.format(formats, na_rep="n/a")
-    st.dataframe(styler, hide_index=True, width="stretch")
+    st.dataframe(styler, hide_index=True, width="stretch", column_config=column_config)
+
+
+def vertical_table(row, digits=3):
+    """One result shown as two columns: Parameter and value (all as text)."""
+    def fmt(v):
+        if isinstance(v, (int, np.integer)):
+            return str(v)
+        if isinstance(v, (float, np.floating)):
+            return "n/a" if not math.isfinite(v) else f"{v:.{digits}f}"
+        return str(v)
+    name = str(row.get("Record", "Value"))
+    items = [(k, fmt(v)) for k, v in row.items() if k != "Record"]
+    return pd.DataFrame(items, columns=["Parameter", name])
 
 
 def csv_button(df, label, filename, key):
@@ -382,7 +394,13 @@ with tabs[1]:
             k4.metric("Peak sliding velocity (cm/s)", f"{r['v_max_cms']:.2f}")
         res_df = pd.DataFrame(results).rename(columns=RESULT_COLUMNS)[list(RESULT_COLUMNS.values())]
         st.subheader("Newmark displacement")
-        show_table(res_df, 3)
+        if len(res_df) == 1:
+            # One result: easier to read as a vertical list
+            vt = vertical_table(res_df.iloc[0].to_dict())
+            st.dataframe(vt, hide_index=True, width="stretch", height=(len(vt) + 1) * 35 + 3)
+        else:
+            # Several results: one row per record, Record column stays visible when scrolling
+            show_table(res_df, 3, column_config={"Record": st.column_config.Column(pinned=True)})
         csv_button(res_df, "Download Newmark displacement (CSV)", "newmark_displacement.csv", "dl_res")
 
 # Time history
