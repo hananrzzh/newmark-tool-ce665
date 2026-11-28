@@ -8,6 +8,13 @@ infinite slope from soil and slope parameters, or accepts ky as a direct input. 
 integrates each uploaded earthquake record in both polarities and reports the permanent
 displacement, peak sliding velocity, and time histories.
 
+## Use online
+
+| Link | Note |
+|---|---|
+| https://rigid-block-newmark.static.hf.space | Hugging Face. Python runs in your browser. The first visit takes some time to load |
+| https://rigid-block-newmark.streamlit.app | Streamlit Community Cloud. Blocked on some networks, including the KFUPM campus network |
+
 ## Files
 
 | File | Purpose |
