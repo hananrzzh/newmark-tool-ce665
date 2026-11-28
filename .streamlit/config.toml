@@ -1,0 +1,20 @@
+# Theme for the Newmark Sliding-Block Tool web page.
+# Keep this file in a folder named .streamlit next to app.py.
+
+[theme]
+base = "light"
+primaryColor = "#116066"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F4F7F7"
+textColor = "#1F2A2A"
+linkColor = "#116066"
+borderColor = "#D5E3E1"
+dataframeBorderColor = "#D5E3E1"
+dataframeHeaderBackgroundColor = "#E7F1F0"
+dataframeHeaderTextColor = "#116066"
+font = "'IBM Plex Sans':https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap, sans-serif"
+headingFont = "'IBM Plex Sans':https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap, sans-serif"
+
+[theme.sidebar]
+backgroundColor = "#F4F7F7"
+secondaryBackgroundColor = "#FFFFFF"
