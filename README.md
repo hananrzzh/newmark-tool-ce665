@@ -1,21 +1,24 @@
-# Newmark Sliding-Block Tool: web page
+# Newmark Sliding-Block Tool
 
-CE 665 Term Project, Group 1, Track A.
+A web tool for estimating earthquake-induced permanent slope displacement with the
+rigid sliding-block method of Newmark (1965).
 
-The web page (`app.py`) is a user interface for `newmark_tool.py`.
-It only calls the functions in `newmark_tool.py`. The equations and the
-Newmark engine are not changed. The command-line use of `newmark_tool.py`
-still works as before.
+The tool computes the static factor of safety and the yield acceleration ky of an
+infinite slope from soil and slope parameters, or accepts ky as a direct input. It then
+integrates each uploaded earthquake record in both polarities and reports the permanent
+displacement, peak sliding velocity, and time histories.
 
 ## Files
 
 | File | Purpose |
 |---|---|
 | `app.py` | Web page (Streamlit) |
-| `newmark_tool.py` | Calculation module (unchanged) |
+| `newmark_tool.py` | Calculation module. Can also be used from the command line |
 | `requirements.txt` | Python libraries needed |
+| `.streamlit/config.toml` | Colours and font of the web page |
 
-Keep `app.py` and `newmark_tool.py` in the same folder.
+Keep `app.py`, `newmark_tool.py` and the `.streamlit` folder together in the same folder.
+Without `.streamlit/config.toml` the tool still works, but with the default Streamlit colours and font.
 
 ## Run on a computer
 
@@ -28,32 +31,37 @@ The page opens in the browser at `http://localhost:8501`.
 
 ## How to use
 
-1. Sidebar, part 1: enter the soil and slope parameters, or enter ky directly.
-2. Sidebar, part 2: upload one or more PEER NGA-West2 `.AT2` files (units of g).
-   Optional: scale each record to a target PGA (scale factor = target / record PGA).
+1. In the sidebar, enter the soil and slope parameters, or enter ky directly.
+2. Upload one or more PEER `.AT2` files (acceleration in g). Scaling each record to a
+   target PGA is optional.
 3. Read the results in the tabs:
 
 | Tab | Content |
 |---|---|
-| Steps 1 and 2: slope | FS (Eq. 1), ky (Eq. 2), ay (Eq. 3), stresses on the slip plane |
-| Step 3: Newmark results | D+, D-, Dmax, peak sliding velocity, empirical benchmarks (Eqs. 8 to 10) |
-| Time history | s·a(t) with ky, relative velocity, relative displacement |
-| D vs ky | Dmax against ky for every record |
-| Verification | Rectangular pulse, tool against closed form (Eq. 7a) |
-| Method | Description of the method, all equations, how to read the results, references |
-| Glossary | 45 terms and symbols with units, with a search box |
-| Help and limits | Units, sign convention, limits of validity |
+| Slope stability | Factor of safety, yield acceleration, stresses on the slip plane |
+| Newmark displacement | D+, D−, D max, peak sliding velocity for each record |
+| Time history | Ground acceleration with ky, relative velocity, relative displacement |
+| Displacement vs ky | D max against ky for every record |
+| Verification | Rectangular pulse: tool against the closed-form solution of Newmark (1965) |
+| Help and limits | Units, sign convention, limits of validity, glossary, references |
 
 Every table has a CSV download button.
 
 ## Input checks
 
-Bad input is reported in red and is not used. Examples: phi outside 0 to 90,
-c < 0, gamma <= gamma_w, a file that is not an AT2 file, a record with
-PGA > 5 g (probably not in units of g), a ky value that is not a positive number.
-If FS <= 1 the page says the slope fails without an earthquake and does not run Newmark.
+Invalid input is reported in plain language and is not used. Examples: a friction angle
+outside 0 to 90°, a negative cohesion, a soil unit weight not larger than the unit weight
+of water, a file that is not a PEER `.AT2` record, or a record with a peak acceleration
+above 5 g (probably not in units of g). If FS ≤ 1, the slope fails without an earthquake
+and the Newmark analysis is not run.
 
 ## Limits of validity
 
-Rigid block, downslope sliding only, one horizontal component, no vertical
-acceleration, constant ky, infinite slope with seepage parallel to the slope.
+Rigid block, downslope sliding only, one horizontal component, no vertical acceleration,
+constant ky, and an infinite slope with seepage parallel to the slope when ky is calculated
+from soil parameters.
+
+## Development
+
+Developed as a term project for CE 665 Geotechnical Earthquake Engineering,
+King Fahd University of Petroleum and Minerals.
