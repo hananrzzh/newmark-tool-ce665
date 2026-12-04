@@ -680,8 +680,24 @@ with tabs[2]:
         s_label = "+" if s == "+" else "−"
 
         t = res["time"]
-        _show_animation(res, rec["name"], ky_sel, slope, s_label,
-                        fs_static=fs_row["FS"] if fs_row is not None else None)
+        fig, axs = plt.subplots(3, 1, figsize=(9, 6.5), sharex=True)
+        axs[0].plot(t, res["acc_g"], lw=0.6, color="0.3")
+        axs[0].axhline(ky_sel, color="C3", ls="--", lw=1.0, label=f"ky = {ky_sel:.3f} g")
+        axs[0].set_ylabel("s·a (g)")
+        axs[0].legend(loc="upper right", fontsize=8)
+        axs[1].plot(t, res["v_rel_cms"], lw=0.9, color="C0")
+        axs[1].set_ylabel("v rel (cm/s)")
+        axs[2].plot(t, res["d_rel_cm"], lw=1.2, color="C0")
+        axs[2].set_ylabel("D (cm)")
+        axs[2].set_xlabel("Time (s)")
+        axs[0].set_title(f"{rec['name']}, polarity {s_label}, D = {res['D_cm']:.2f} cm, "
+                         f"peak sliding velocity = {res['v_max_cms']:.1f} cm/s")
+        for ax in axs:
+            ax.grid(True, ls=":", lw=0.6)
+        fig.tight_layout()
+        st.pyplot(fig)
+        plt.close(fig)
+        st.caption(f"Sliding episodes: {res['n_episodes']}. Total sliding time: {res['t_slide_s']:.3f} s.")
 
         hist = pd.DataFrame({"Time (s)": t, "s·a (g)": res["acc_g"],
                              "Relative velocity (cm/s)": res["v_rel_cms"],
@@ -689,6 +705,9 @@ with tabs[2]:
         csv_button(hist, "Download time history (CSV)",
                    f"time_history_{safe_name(rec['name'])}_ky{ky_sel:.3f}_{'pos' if s == '+' else 'neg'}.csv",
                    "dl_hist")
+
+        _show_animation(res, rec["name"], ky_sel, slope, s_label,
+                        fs_static=fs_row["FS"] if fs_row is not None else None)
 
         with st.expander("How to read this animation", expanded=False):
             st.markdown("""
@@ -702,26 +721,6 @@ with tabs[2]:
 - The background plots retain the extrema of reduced display samples. Numeric readouts, block position
   and sliding status use the full calculation history. The CSV contains the full history.
 """)
-
-        with st.expander("Detailed plots", expanded=False):
-            fig, axs = plt.subplots(3, 1, figsize=(9, 6.5), sharex=True)
-            axs[0].plot(t, res["acc_g"], lw=0.6, color="0.3")
-            axs[0].axhline(ky_sel, color="C3", ls="--", lw=1.0, label=f"ky = {ky_sel:.3f} g")
-            axs[0].set_ylabel("s·a (g)")
-            axs[0].legend(loc="upper right", fontsize=8)
-            axs[1].plot(t, res["v_rel_cms"], lw=0.9, color="C0")
-            axs[1].set_ylabel("v rel (cm/s)")
-            axs[2].plot(t, res["d_rel_cm"], lw=1.2, color="C0")
-            axs[2].set_ylabel("D (cm)")
-            axs[2].set_xlabel("Time (s)")
-            axs[0].set_title(f"{rec['name']}, polarity {s_label}, D = {res['D_cm']:.2f} cm, "
-                             f"peak sliding velocity = {res['v_max_cms']:.1f} cm/s")
-            for ax in axs:
-                ax.grid(True, ls=":", lw=0.6)
-            fig.tight_layout()
-            st.pyplot(fig)
-            plt.close(fig)
-            st.caption(f"Sliding episodes: {res['n_episodes']}. Total sliding time: {res['t_slide_s']:.3f} s.")
 
 # Displacement vs ky
 with tabs[3]:
