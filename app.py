@@ -173,6 +173,224 @@ def safe_name(text):
     return nt._safe(text)
 
 
+# Browser animation of the existing engine results.
+def _animation_html(history, record_name, ky, slope, polarity):
+    """Draw existing engine histories in the browser; never recalculate Newmark.
+
+    The complete time series drives the readout, block position, and sliding
+    state. Only the plotted background traces are reduced, using bucket extrema
+    so short acceleration peaks are retained. Sliding bands use the full series.
+    """
+    import json
+
+    t = np.asarray(history["time"], dtype=float)
+    a = np.asarray(history["acc_g"], dtype=float)
+    v = np.asarray(history["v_rel_cms"], dtype=float)
+    d = np.asarray(history["d_rel_cm"], dtype=float)
+    n = len(t)
+    if n < 2 or any(len(x) != n for x in (a, v, d)):
+        raise ValueError("Animation needs matching time-history arrays.")
+    if not all(np.all(np.isfinite(x)) for x in (t, a, v, d)):
+        raise ValueError("Animation data must be finite.")
+    if not np.all(np.diff(t) > 0):
+        raise ValueError("Animation time must increase.")
+
+    # Each bucket contributes at most six extrema, keeping plots near 2000 points.
+    if n <= 2000:
+        plot_indices = np.arange(n)
+    else:
+        chosen = {0, n - 1}
+        edges = np.linspace(0, n, 334, dtype=int)
+        for lo, hi in zip(edges[:-1], edges[1:]):
+            if hi <= lo:
+                continue
+            for arr in (a, v, d):
+                chosen.add(lo + int(np.argmin(arr[lo:hi])))
+                chosen.add(lo + int(np.argmax(arr[lo:hi])))
+        plot_indices = np.array(sorted(chosen), dtype=int)
+
+    # State follows the same sampled velocity used by the existing history plot.
+    active = v > 0.0
+    starts = np.flatnonzero(active & ~np.r_[False, active[:-1]])
+    ends = np.flatnonzero(active & ~np.r_[active[1:], False])
+    bands = [[float(t[lo]), float(t[min(hi + 1, n - 1)])]
+             for lo, hi in zip(starts, ends)]
+    generic = slope is None
+    geometry = {"generic": generic,
+                "beta": 30.0 if generic else float(slope["beta"]),
+                "z": 1.0 if generic else float(slope["z"]),
+                "dw": None if generic or slope.get("dw") is None else float(slope["dw"])}
+    payload = {
+        "record": str(record_name), "polarity": str(polarity), "ky": float(ky),
+        "time": t.tolist(), "a": a.tolist(), "v": v.tolist(), "d": d.tolist(),
+        "plot": plot_indices.tolist(), "bands": bands, "geometry": geometry,
+        "finalD": float(history["D_cm"]), "episodes": int(history["n_episodes"]),
+    }
+    # Script-safe serialization, including uploaded record names containing HTML.
+    data = json.dumps(payload, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+    data = data.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
+    return _ANIMATION_TEMPLATE.replace("__NEWMARK_DATA__", data)
+
+
+def _show_animation(history, record_name, ky, slope, polarity):
+    st.subheader("Sliding-block animation")
+    st.caption("Uses the record, ky and polarity selected above. The block position follows "
+               "the calculated relative displacement. Movement is scaled for visibility.")
+    html = _animation_html(history, record_name, ky, slope, polarity)
+    # Current Streamlit API, with a fallback for older bundled stlite versions.
+    if callable(getattr(st, "iframe", None)):
+        st.iframe(html, height=900)
+    else:
+        import streamlit.components.v1 as components
+        components.html(html, height=900, scrolling=True)
+
+
+_ANIMATION_TEMPLATE = r'''<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{font-family:Arial,sans-serif;color:#1F2A2A;background:#fff;font-size:14px}
+*{box-sizing:border-box}body{margin:0;padding:8px}button,select,input{font:inherit}
+.wrap{max-width:1200px;margin:auto;border:1px solid #D5E3E1;border-radius:12px;padding:16px}
+.title{font-size:16px;font-weight:700;overflow-wrap:anywhere;margin-bottom:6px}
+.sub,.note{color:#506361;font-size:12px;line-height:1.5}.sub{margin-bottom:12px}
+.controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0}
+button,select{border:1px solid #AFC9C6;border-radius:6px;background:#fff;padding:8px 12px;color:#164C4F}
+button{cursor:pointer}button.primary{background:#116066;color:white;border-color:#116066;min-width:83px}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #C8702A;outline-offset:2px}
+.seek{display:flex;align-items:center;gap:10px;margin:8px 0 14px}.seek input{flex:1;min-width:0;accent-color:#116066}
+.seek output{min-width:110px;text-align:right;font-variant-numeric:tabular-nums}
+.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.metric{background:#F4F7F7;border-radius:7px;padding:10px}.metric span{display:block;font-size:11px;color:#506361}
+.metric strong{display:block;margin-top:5px;font-size:16px;font-variant-numeric:tabular-nums}
+canvas{display:block;width:100%}#slope{height:250px}#plots{height:350px}
+.legend{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:11px;color:#506361;margin:5px 0}
+.key{display:inline-block;width:16px;height:3px;vertical-align:middle;margin-right:5px;background:#116066}
+.key.dash{height:0;border-top:2px dashed #334744;background:none}.key.water{background:#3B82C4}
+.key.ghost{height:0;border-top:2px dotted #8A9A9A;background:none}.key.band{height:10px;background:#DCEBE9}
+.notice{font-size:12px;background:#EDF5F4;color:#164C4F;padding:9px;border-radius:6px;margin-top:8px}
+@media(max-width:600px){.wrap{padding:10px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+.metric strong{font-size:14px}#slope{height:220px}#plots{height:350px}.controls{gap:7px}.seek output{min-width:92px}}
+</style></head><body><div class="wrap">
+<div class="title" id="record"></div><div class="sub" id="summary"></div>
+<div class="controls"><button class="primary" id="play" type="button">Play</button>
+<button id="replay" type="button">Replay</button><label for="speed">Speed</label>
+<select id="speed"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option></select>
+<span class="note" id="status" role="status">At rest</span></div>
+<div class="seek"><label for="time">Time</label><input id="time" type="range" min="0" max="1" step="any" value="0">
+<output id="clock" for="time"></output></div>
+<div class="metrics">
+<div class="metric"><span>Signed acceleration (g)</span><strong id="aval"></strong></div>
+<div class="metric"><span>Relative velocity (cm/s)</span><strong id="vval"></strong></div>
+<div class="metric"><span>Displacement (cm)</span><strong id="dval"></strong></div>
+<div class="metric"><span>Block state</span><strong id="state"></strong></div></div>
+<canvas id="slope" role="img" aria-label="Schematic slope with a block moving according to calculated displacement"></canvas>
+<div class="legend"><span><i class="key dash"></i>Slip plane</span><span><i class="key water"></i>Water table, if above slip plane</span>
+<span><i class="key ghost"></i>Starting position</span></div>
+<canvas id="plots" role="img" aria-label="Synchronized acceleration, relative velocity and displacement histories"></canvas>
+<div class="legend"><span><i class="key band"></i>Sliding intervals from relative velocity</span>
+<span><i class="key" style="background:#C0392B"></i>Dashed red line: ky</span></div>
+<div class="notice" id="notice"></div>
+<div class="note">The arrow turns red when the signed acceleration exceeds ky. Sliding can continue below ky until relative velocity returns to zero.
+The sketch uses calculated displacement with a display scale. Values use the original engine time samples. Download the CSV above for the full history.</div>
+</div><script>
+"use strict";
+const data=__NEWMARK_DATA__;
+const el=id=>document.getElementById(id), T=data.time, end=T[T.length-1], begin=T[0];
+const ink="#1F2A2A",teal="#116066",red="#C0392B",gray="#8A9A9A",water="#3B82C4";
+let now=begin,playing=false,raf=0,lastStamp=null,index=0,plotCache=null;
+el("record").textContent=data.record+" | polarity "+data.polarity;
+el("summary").textContent="ky = "+data.ky.toFixed(4)+" g | final D = "+data.finalD.toFixed(4)+" cm | sliding episodes = "+data.episodes;
+el("time").min=String(begin);el("time").max=String(end);
+el("notice").textContent=data.finalD===0?"No sliding displacement for this selection. The block stays in its initial position.":
+  (data.geometry.generic?"Sketch only: ky was entered directly. Slope angle, depth and groundwater are illustrative.":
+  "Schematic slope using the selected slope angle and relative layer depths. Block movement is scaled for visibility.");
+function sampleAt(t){let lo=0,hi=T.length-1;while(lo<hi){const m=Math.ceil((lo+hi)/2);if(T[m]<=t)lo=m;else hi=m-1;}return lo;}
+function fit(canvas){const box=canvas.getBoundingClientRect(),w=Math.max(260,box.width),h=box.height,dpr=window.devicePixelRatio||1;
+ const pw=Math.round(w*dpr),ph=Math.round(h*dpr);if(canvas.width!==pw||canvas.height!==ph){canvas.width=pw;canvas.height=ph;}
+ const ctx=canvas.getContext("2d");ctx.setTransform(dpr,0,0,dpr,0,0);return {ctx,w,h,dpr};}
+function text(c,s,x,y,color=ink,size=12,align="left"){c.fillStyle=color;c.font=size+"px Arial";c.textAlign=align;c.fillText(s,x,y);}
+function line(c,pts,color,width=1,dash=[]){c.beginPath();pts.forEach((p,i)=>i?c.lineTo(p[0],p[1]):c.moveTo(p[0],p[1]));
+ c.strokeStyle=color;c.lineWidth=width;c.setLineDash(dash);c.stroke();c.setLineDash([]);}
+function polygon(c,pts,fill,stroke=ink,dash=[]){c.beginPath();pts.forEach((p,i)=>i?c.lineTo(p[0],p[1]):c.moveTo(p[0],p[1]));c.closePath();
+ if(fill){c.fillStyle=fill;c.fill();}c.strokeStyle=stroke;c.lineWidth=1.5;c.setLineDash(dash);c.stroke();c.setLineDash([]);}
+function arrow(c,x,y,dx,dy,color){const m=Math.hypot(dx,dy);if(m<3)return;const ux=dx/m,uy=dy/m;
+ line(c,[[x,y],[x+dx,y+dy]],color,3);polygon(c,[[x+dx,y+dy],[x+dx-9*ux+5*uy,y+dy-9*uy-5*ux],[x+dx-9*ux-5*uy,y+dy-9*uy+5*ux]],color,color);}
+function slope(){const {ctx:c,w,h}=fit(el("slope"));c.clearRect(0,0,w,h);
+ const g=data.geometry,b=g.beta*Math.PI/180,u=[Math.cos(b),Math.sin(b)],n=[Math.sin(b),-Math.cos(b)];
+ const L=Math.min(w*.64,(h-106)/Math.max(u[1],.03)),x=(w-L*u[0])/2,y=46;
+ const depth=Math.min(36,Math.max(16,L*.12)),ppm=depth/(g.z*Math.cos(b));
+ const gain=data.finalD>0?(.25*L)/(data.finalD/100*ppm):1;
+ const shift=(data.d[index]/100)*ppm*gain;
+ const p=(s,k=0)=>[x+s*u[0]-k*n[0],y+s*u[1]-k*n[1]];
+ const s0=p(0),s1=p(L);
+ polygon(c,[[0,s0[1]],s0,s1,[w,s1[1]],[w,h-24],[0,h-24]],"#E8DCC4","#E8DCC4");
+ line(c,[[0,s0[1]],s0,s1,[w,s1[1]]],"#B9A57F",2);
+ line(c,[p(0,depth),p(L,depth)],ink,1.5,[6,4]);
+ if(!g.generic&&g.dw!==null&&g.dw<g.z)line(c,[p(0,depth*g.dw/g.z),p(L,depth*g.dw/g.z)],water,2);
+ const start=.22*L,bl=.19*L,block=(s)=>[p(s),p(s+bl),p(s+bl,depth),p(s,depth)];
+ polygon(c,block(start+shift),data.v[index]>0?teal:"#749A97",ink);
+ polygon(c,block(start),null,gray,[2,4]);
+ const center=p(start+shift+bl/2,-13),a=data.a[index],amp=Math.max(data.ky,...data.plot.map(i=>Math.abs(data.a[i])),1e-9);
+ const alen=Math.max(-65,Math.min(65,a/amp*65));
+ arrow(c,center[0],center[1],alen*u[0],alen*u[1],a>data.ky?red:gray);
+ text(c,g.generic?"Sketch only":"Slope angle: "+g.beta.toFixed(1)+" deg",10,19,teal,12);
+ let scale=data.finalD===0?"No displacement":("Movement drawn x"+(gain>=100?gain.toFixed(0):gain>=1?gain.toFixed(1):gain.toPrecision(2)));
+ text(c,scale,w-10,19,"#506361",11,"right");
+ text(c,"Downslope",Math.min(w-55,s1[0]+9),Math.min(h-30,s1[1]-8),"#506361",11,"center");
+ text(c,"D = "+data.d[index].toFixed(4)+" cm",10,h-7,ink,13);
+ text(c,"Schematic",w-10,h-7,"#506361",11,"right");}
+function extent(arr,include=0){let lo=include,hi=include;for(const j of data.plot){lo=Math.min(lo,arr[j]);hi=Math.max(hi,arr[j]);}
+ let range=hi-lo;if(range===0)range=Math.max(Math.abs(hi)*.2,.01);return [lo-range*.12,hi+range*.18];}
+function number(x){if(x===0)return "0";return Math.abs(x)<.001||Math.abs(x)>=10000?x.toExponential(1):Number(x.toPrecision(3)).toString();}
+function makePlots(){const {ctx:visible,w,h,dpr}=fit(el("plots"));
+ const off=document.createElement("canvas");off.width=el("plots").width;off.height=el("plots").height;
+ const c=off.getContext("2d");c.scale(dpr,dpr);c.fillStyle="#fff";c.fillRect(0,0,w,h);
+ const left=72,right=w-14,top=22,gap=24,bottom=27,ph=(h-top-bottom-gap*2)/3;
+ const ex=extent(data.a);ex[1]=Math.max(ex[1],data.ky*1.15);
+ const rows=[{arr:data.a,range:ex,label:"Signed a (g)",color:"#455B58"},
+ {arr:data.v,range:extent(data.v),label:"v rel (cm/s)",color:teal},
+ {arr:data.d,range:extent(data.d),label:"D (cm)",color:teal}];
+ const tx=t=>left+(t-begin)/(end-begin)*(right-left);
+ rows.forEach((r,k)=>{r.y=top+k*(ph+gap);r.height=ph;r.ty=value=>r.y+ph-(value-r.range[0])/(r.range[1]-r.range[0])*ph;
+  c.save();c.beginPath();c.rect(left,r.y,right-left,ph);c.clip();
+  c.fillStyle="#E0EEEC";for(const [a,b] of data.bands)c.fillRect(tx(a),r.y,Math.max(1,tx(b)-tx(a)),ph);
+  for(let q=0;q<3;q++){const value=r.range[0]+(r.range[1]-r.range[0])*q/2;line(c,[[left,r.ty(value)],[right,r.ty(value)]],"#E5ECEB");}
+  line(c,data.plot.map(i=>[tx(T[i]),r.ty(r.arr[i])]),r.color,1.3);
+  if(k===0)line(c,[[left,r.ty(data.ky)],[right,r.ty(data.ky)]],red,1.4,[5,4]);c.restore();
+  text(c,r.label,left,r.y-6,ink,11);
+  for(let q=0;q<3;q++){const value=r.range[0]+(r.range[1]-r.range[0])*q/2;text(c,number(value),left-7,r.ty(value)+3,"#506361",10,"right");}
+  line(c,[[left,r.y],[left,r.y+ph],[right,r.y+ph]],"#B4C8C5");
+  if(k===0)text(c,"ky = "+data.ky.toFixed(4)+" g",right,r.y-6,red,10,"right");
+ });
+ for(let q=0;q<=4;q++){const t=begin+(end-begin)*q/4;text(c,t.toFixed(1),tx(t),h-11,"#506361",10,"center");}
+ text(c,"Time (s)",right,h-1,"#506361",10,"right");
+ plotCache={canvas:off,w,h,left,right,rows,tx,dpr};return visible;}
+function plots(){let {ctx:c,w,h,dpr}=fit(el("plots"));if(!plotCache||plotCache.w!==w||plotCache.h!==h||plotCache.dpr!==dpr)c=makePlots();
+ c.drawImage(plotCache.canvas,0,0,plotCache.w,plotCache.h);
+ const x=plotCache.tx(now);plotCache.rows.forEach(r=>{line(c,[[x,r.y],[x,r.y+r.height]],ink,1);
+  c.beginPath();c.arc(plotCache.tx(T[index]),r.ty(r.arr[index]),3,0,2*Math.PI);c.fillStyle=r.color;c.fill();});}
+function render(){index=sampleAt(now);el("time").value=String(now);el("clock").textContent=now.toFixed(2)+" / "+end.toFixed(2)+" s";
+ el("aval").textContent=(data.a[index]>=0?"+":"")+data.a[index].toFixed(4);
+ el("vval").textContent=data.v[index].toFixed(4);el("dval").textContent=data.d[index].toFixed(4);
+ const state=data.v[index]>0?"Sliding":"At rest";el("state").textContent=state;el("state").style.color=data.v[index]>0?teal:ink;
+ el("status").textContent=now>=end?(data.v[index]>0?"End of record; block still moving":"End of record"):(playing?"Playing":"Paused");
+ el("play").textContent=playing?"Pause":now>=end?"Play again":"Play";slope();plots();}
+function pause(){playing=false;lastStamp=null;cancelAnimationFrame(raf);raf=0;}
+function tick(stamp){if(!playing)return;if(lastStamp!==null)now=Math.min(end,now+(stamp-lastStamp)/1000*Number(el("speed").value));
+ lastStamp=stamp;if(now>=end)pause();render();if(playing)raf=requestAnimationFrame(tick);}
+function play(){if(now>=end)now=begin;playing=true;lastStamp=null;cancelAnimationFrame(raf);render();raf=requestAnimationFrame(tick);}
+el("play").addEventListener("click",()=>{if(playing){pause();render();}else play();});
+el("replay").addEventListener("click",()=>{pause();now=begin;play();});
+el("time").addEventListener("input",()=>{pause();now=Number(el("time").value);render();});
+el("speed").addEventListener("change",()=>{lastStamp=null;});
+document.addEventListener("visibilitychange",()=>{if(document.hidden){pause();render();}});
+window.addEventListener("pagehide",pause);
+new ResizeObserver(()=>{plotCache=null;render();}).observe(el("plots"));
+render();
+</script></body></html>'''
+
+
 # ---------------------------------------------------------------------------
 # Page header
 # ---------------------------------------------------------------------------
@@ -444,6 +662,7 @@ with tabs[2]:
         csv_button(hist, "Download time history (CSV)",
                    f"time_history_{safe_name(rec['name'])}_ky{ky_sel:.3f}_{'pos' if s == '+' else 'neg'}.csv",
                    "dl_hist")
+        _show_animation(res, rec["name"], ky_sel, slope, s_label)
 
 # Displacement vs ky
 with tabs[3]:
