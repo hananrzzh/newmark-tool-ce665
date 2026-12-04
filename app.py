@@ -173,6 +173,108 @@ def safe_name(text):
     return nt._safe(text)
 
 
+# Fixed decimal-point input. Text controls avoid browser-localized number
+# rendering; the calculation module still receives ordinary finite floats.
+_DECIMAL_INPUT_ERRORS = []
+
+
+def _parse_decimal_input(text):
+    """Parse one number with a decimal point, without guessing separators."""
+    from decimal import Decimal, InvalidOperation
+
+    raw = str(text).strip()
+    if not raw:
+        raise ValueError("Enter a number.")
+    if len(raw) > 4096:
+        raise ValueError("The number is too long.")
+    if "," in raw:
+        raise ValueError("Use a decimal point, for example 0.50. Commas and thousands separators are not supported here.")
+    if not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", raw):
+        raise ValueError("Enter a valid number using a decimal point, for example 0.50.")
+    try:
+        decimal_value = Decimal(raw)
+        numeric_value = float(decimal_value)
+    except (InvalidOperation, ValueError, OverflowError):
+        raise ValueError("Enter a finite number within the supported numeric range.") from None
+    if not decimal_value.is_finite() or not math.isfinite(numeric_value):
+        raise ValueError("Enter a finite number within the supported numeric range.")
+    if decimal_value != 0 and numeric_value == 0:
+        raise ValueError("This number is too small to represent. Enter a value within the supported numeric range.")
+    return decimal_value
+
+
+def _decimal_input_text(decimal_value, min_decimals=2):
+    """Pad the display without rounding away any entered decimal digits."""
+    if decimal_value == 0:
+        decimal_value = abs(decimal_value)
+    fixed = format(decimal_value, "f")
+    whole, dot, fraction = fixed.partition(".")
+    fraction = fraction.rstrip("0").ljust(min_decimals, "0")
+    return whole + "." + fraction if fraction else whole
+
+
+def _normalise_decimal_input(key, min_decimals):
+    """Called before rerun; invalid text remains visible for correction."""
+    try:
+        value = _parse_decimal_input(st.session_state[key])
+    except ValueError:
+        return
+    st.session_state[key] = _decimal_input_text(value, min_decimals)
+
+
+def _step_decimal_input(key, step, direction, min_decimals):
+    """Use decimal addition so the step buttons do not accumulate display noise."""
+    from decimal import Decimal, localcontext
+
+    try:
+        current = _parse_decimal_input(st.session_state[key])
+        delta = Decimal(str(step)) * direction
+        precision = max(current.adjusted(), delta.adjusted()) - min(
+            current.as_tuple().exponent, delta.as_tuple().exponent) + 3
+        with localcontext() as context:
+            context.prec = max(28, precision)
+            updated = current + delta
+        # Validate the new value before committing the display text.
+        _parse_decimal_input(str(updated))
+    except ValueError:
+        return
+    st.session_state[key] = _decimal_input_text(updated, min_decimals)
+
+
+def decimal_input(container, label, value, step, key, help=None, min_decimals=2):
+    """Validated decimal-point field with accessible decrement/increment buttons."""
+    if key not in st.session_state:
+        st.session_state[key] = _decimal_input_text(_parse_decimal_input(str(value)), min_decimals)
+
+    hint = "Use a decimal point, for example 0.50. Thousands separators are not supported."
+    if help:
+        hint = help + " " + hint
+    group = container.container()
+    group.markdown(label, help=hint)
+    field, minus, plus = group.columns([5, 1.2, 1.2], gap="small", vertical_alignment="bottom")
+    text = field.text_input(label, key=key, label_visibility="collapsed",
+                            on_change=_normalise_decimal_input, args=(key, min_decimals))
+    try:
+        parsed = _parse_decimal_input(text)
+        number = float(parsed)
+        error = None
+    except ValueError as exc:
+        number = float("nan")
+        error = str(exc)
+
+    step_text = str(step)
+    minus.button("−", key=key + "_minus", width="stretch", disabled=error is not None,
+                 help=f"Decrease {label} by {step_text}.",
+                 on_click=_step_decimal_input, args=(key, step, -1, min_decimals))
+    plus.button("+", key=key + "_plus", width="stretch", disabled=error is not None,
+                help=f"Increase {label} by {step_text}.",
+                on_click=_step_decimal_input, args=(key, step, 1, min_decimals))
+    if error:
+        group.error(f"{label}: {error}")
+        _DECIMAL_INPUT_ERRORS.append(label)
+    return number
+
+
 # Browser animation of the existing engine results.
 def _animation_html(history, record_name, ky, slope, polarity, fs_static=None):
     """Draw existing engine histories in the browser; never recalculate Newmark.
@@ -499,25 +601,15 @@ ky_direct_text = None
 if mode == "From soil parameters":
     name = sb.text_input("Slope name", "slope_1",
                          help="A label for this slope case. Used in tables, plots and downloaded files.")
-    c = sb.number_input("Effective cohesion c′ (kPa)", value=10.0, step=1.0,
-                        help="Effective (drained) cohesion of the soil on the slip plane. Use 0 for clean sand.")
-    phi = sb.number_input("Effective friction angle φ′ (deg)", value=30.0, step=1.0,
-                          help="Effective (drained) friction angle of the soil on the slip plane.")
-    gamma = sb.number_input("Unit weight γ (kN/m³)", value=19.0, step=0.5,
-                            help=("Total unit weight of the soil above the slip plane. "
-                                  "Must be larger than the unit weight of water."))
-    z = sb.number_input("Vertical depth of slip plane z (m)", value=3.0, step=0.5,
-                        help="Vertical depth from the ground surface to the slip plane.")
-    beta = sb.number_input("Slope angle β (deg)", value=25.0, step=1.0,
-                           help="Angle of the ground surface from the horizontal. The slip plane is parallel to it.")
+    c = decimal_input(sb, 'Effective cohesion c′ (kPa)', value=10.0, step=1.0, help='Effective (drained) cohesion of the soil on the slip plane. Use 0 for clean sand.', key='decimal_c')
+    phi = decimal_input(sb, 'Effective friction angle φ′ (deg)', value=30.0, step=1.0, help='Effective (drained) friction angle of the soil on the slip plane.', key='decimal_phi')
+    gamma = decimal_input(sb, 'Unit weight γ (kN/m³)', value=19.0, step=0.5, help='Total unit weight of the soil above the slip plane. Must be larger than the unit weight of water.', key='decimal_gamma')
+    z = decimal_input(sb, 'Vertical depth of slip plane z (m)', value=3.0, step=0.5, help='Vertical depth from the ground surface to the slip plane.', key='decimal_z')
+    beta = decimal_input(sb, 'Slope angle β (deg)', value=25.0, step=1.0, help='Angle of the ground surface from the horizontal. The slip plane is parallel to it.', key='decimal_beta')
     dry = sb.checkbox("Dry slope (no water table)", value=False,
                       help="Tick if there is no water table above the slip plane.")
-    dw = None if dry else sb.number_input(
-        "Water table depth dw (m)", value=1.5, step=0.5,
-        help=("Vertical depth from the ground surface to the water table. "
-              "Seepage is assumed parallel to the slope."))
-    gamma_w = sb.number_input("Unit weight of water γw (kN/m³)", value=nt.GAMMA_W, step=0.01,
-                              help="Usually 9.81 kN/m³.")
+    dw = None if dry else decimal_input(sb, 'Water table depth dw (m)', value=1.5, step=0.5, help='Vertical depth from the ground surface to the water table. Seepage is assumed parallel to the slope.', key='decimal_dw')
+    gamma_w = decimal_input(sb, 'Unit weight of water γw (kN/m³)', value=nt.GAMMA_W, step=0.01, help='Usually 9.81 kN/m³.', key='decimal_gamma_w')
     slope = {"name": name or "slope_1", "c": c, "phi": phi, "gamma": gamma,
              "z": z, "beta": beta, "dw": dw, "gamma_w": gamma_w}
 else:
@@ -525,7 +617,7 @@ else:
         "ky values (g)", "0.05, 0.10, 0.20",
         help=("Yield acceleration in g. A ky calculated by this tool from FS acts along the slope. "
               "A yield coefficient from a pseudostatic limit-equilibrium analysis is usually horizontal. "
-              "The tool uses the value you enter as it is. Separate several values with commas."))
+              "The tool uses the value you enter as it is. Use a point for decimals; separate several values with commas."))
 
 sb.header("2. Ground motion")
 uploads = sb.file_uploader("PEER .AT2 files (units of g)", type=["at2", "AT2"],
@@ -533,8 +625,12 @@ uploads = sb.file_uploader("PEER .AT2 files (units of g)", type=["at2", "AT2"],
                            help="PEER .AT2 files with acceleration in g. More than one file can be uploaded.")
 do_scale = sb.checkbox("Scale each record to a target PGA", value=False,
                        help="Multiplies each record so that its peak acceleration equals the target value.")
-target_pga = sb.number_input("Target PGA (g)", value=0.30, step=0.05,
-                             help="Peak ground acceleration after scaling, in g.") if do_scale else None
+target_pga = decimal_input(sb, 'Target PGA (g)', value=0.3, step=0.05, help='Peak ground acceleration after scaling, in g.', key='decimal_target_pga') if do_scale else None
+
+# Invalid numeric text never reaches slope analysis or ground-motion scaling.
+if _DECIMAL_INPUT_ERRORS:
+    st.error("Correct the highlighted numeric inputs before running the analysis.")
+    st.stop()
 
 # ---------------------------------------------------------------------------
 # Slope stability (factor of safety and yield acceleration)
@@ -753,10 +849,11 @@ with tabs[4]:
     st.markdown("Base acceleration a = A for 0 ≤ t ≤ t0, then 0. "
                 "Closed form: D = V² / (2 g N) · (1 − N/A), with V = A g t0 and N = ky.")
     c1, c2, c3 = st.columns(3)
-    A = c1.number_input("Pulse amplitude A (g)", value=0.5, step=0.05)
-    t0 = c2.number_input("Pulse duration t0 (s)", value=0.2, step=0.05)
+    A = decimal_input(c1, 'Pulse amplitude A (g)', value=0.5, step=0.05, key='decimal_pulse_A')
+    t0 = decimal_input(c2, 'Pulse duration t0 (s)', value=0.2, step=0.05, key='decimal_pulse_t0')
     dtp = c3.selectbox("Time step dt (s)", [0.02, 0.01, 0.005, 0.002, 0.001, 0.0005], index=4)
-    ky_txt = st.text_input("ky values (g)", "0.05, 0.10, 0.20, 0.30, 0.40", key="ver_ky")
+    ky_txt = st.text_input("ky values (g)", "0.05, 0.10, 0.20, 0.30, 0.40", key="ver_ky",
+                           help="Use a point for decimals. Commas separate different ky values.")
     try:
         if not (A > 0 and t0 > 0):
             raise ValueError("Pulse amplitude A and duration t0 must be greater than 0.")
