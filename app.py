@@ -541,10 +541,15 @@ render();notifyHeight();
 st.set_page_config(page_title="Newmark Sliding-Block Tool", layout="wide")
 st.html("""
 <style>
-div[data-baseweb="tab-list"] {
-  position: sticky;
+div[data-testid="stTabs"],
+div[data-testid="stTabs"] > div,
+div[data-baseweb="tabs"] {
+  overflow: visible !important;
+}
+div[data-testid="stTabs"] div[role="tablist"] {
+  position: sticky !important;
   top: 3.75rem;
-  z-index: 99;
+  z-index: 999;
   background-color: white;
   padding-top: 0.4rem;
 }
