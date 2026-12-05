@@ -539,6 +539,17 @@ render();notifyHeight();
 # Page header
 # ---------------------------------------------------------------------------
 st.set_page_config(page_title="Newmark Sliding-Block Tool", layout="wide")
+st.html("""
+<style>
+div[data-baseweb="tab-list"] {
+  position: sticky;
+  top: 3.75rem;
+  z-index: 99;
+  background-color: white;
+  padding-top: 0.4rem;
+}
+</style>
+""")
 
 STRIPES = "".join(
     f'<polygon points="{x},{y0} {x + 9},{y0} {x + 9 - 7},{y0 + h} {x - 7},{y0 + h}"/>'
