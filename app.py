@@ -711,6 +711,17 @@ sb.header("2. Ground motion")
 uploads = sb.file_uploader("PEER .AT2 files (units of g)", type=["at2", "AT2"],
                            accept_multiple_files=True,
                            help="PEER .AT2 files with acceleration in g. More than one file can be uploaded.")
+EXAMPLE_RECORD = os.path.join(HERE, "examples", "HerMark_synthetic_example.AT2")
+use_example = sb.checkbox(
+    "Use example record (synthetic, not a real earthquake)", value=False,
+    help=("Loads a synthetic record stored with the app, so no file has to be uploaded: filtered random "
+          "shaking, 20 s, PGA 0.30 g, in PEER .AT2 format. It is not a real earthquake and is only for "
+          "trying the tool. It can be used together with uploaded files."))
+if os.path.exists(EXAMPLE_RECORD):
+    with open(EXAMPLE_RECORD, "rb") as _f:
+        sb.download_button("Download example record (.AT2)", _f.read(),
+                           file_name="HerMark_synthetic_example.AT2", mime="text/plain", key="dl_example",
+                           help="Save the example file, for example to see the .AT2 format or to try the upload.")
 do_scale = sb.checkbox("Scale each record to a target PGA", value=False,
                        help="Multiplies each record so that its peak acceleration equals the target value.")
 target_pga = decimal_input(sb, 'Target PGA (g)', value=0.3, step=0.05, help='Peak ground acceleration after scaling, in g.', key='decimal_target_pga') if do_scale else None
@@ -747,9 +758,15 @@ if do_scale and not (math.isfinite(target_pga) and 0 < target_pga <= 5.0):
 # Records
 # ---------------------------------------------------------------------------
 records = []
-for up in uploads or []:
+sources = [(up.name, lambda up=up: read_uploaded_at2(up)) for up in uploads or []]
+if use_example:
+    if os.path.exists(EXAMPLE_RECORD):
+        sources.insert(0, (os.path.basename(EXAMPLE_RECORD), lambda: nt.read_at2(EXAMPLE_RECORD)))
+    else:
+        input_errors.append("The example record is not available in this copy of the app. Upload a .AT2 file instead.")
+for file_name, read_record in sources:
     try:
-        rec = read_uploaded_at2(up)
+        rec = read_record()
         pga0 = float(np.abs(rec["acc_g"]).max())
         rec["scale_factor"] = 1.0
         if do_scale and not input_errors:
@@ -760,7 +777,7 @@ for up in uploads or []:
             nt.check_record(rec["acc_g"], rec["dt"], rec["name"])
         records.append(rec)
     except Exception as e:  # any bad file is reported and skipped
-        input_errors.append(f"File '{up.name}' was not used. {friendly_error(e)}")
+        input_errors.append(f"File '{file_name}' was not used. {friendly_error(e)}")
 
 names = [r["name"] for r in records]
 if len(set(names)) != len(names):
